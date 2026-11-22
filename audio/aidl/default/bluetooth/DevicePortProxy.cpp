@@ -32,6 +32,7 @@ using aidl::android::hardware::bluetooth::audio::BluetoothAudioStatus;
 using aidl::android::hardware::bluetooth::audio::ChannelMode;
 using aidl::android::hardware::bluetooth::audio::LatencyMode;
 using aidl::android::hardware::bluetooth::audio::PcmConfiguration;
+using aidl::android::hardware::bluetooth::audio::PcmDataPath;
 using aidl::android::hardware::bluetooth::audio::PortStatusCallbacks;
 using aidl::android::hardware::bluetooth::audio::PresentationPosition;
 using aidl::android::hardware::bluetooth::audio::SessionType;
@@ -77,12 +78,20 @@ class BluetoothSession {
 
     void stopStream() const { BluetoothAudioSessionControl::StopStream(mSessionType); }
 
+    void recordStartedPcmDataPath() {
+        PcmDataPath data_path = BluetoothAudioSessionControl::GetPcmDataPath(mSessionType);
+        std::lock_guard guard(mStartedPcmDataPathMutex);
+        mStartedPcmDataPath = std::move(data_path);
+    }
+
     size_t outWritePcmData(const void* buffer, size_t bytes) const {
-        return BluetoothAudioSessionControl::OutWritePcmData(mSessionType, buffer, bytes);
+        return BluetoothAudioSessionControl::OutWritePcmData(mSessionType, startedPcmDataPath(),
+                                                             buffer, bytes);
     }
 
     size_t inReadPcmData(void* buffer, size_t bytes) const {
-        return BluetoothAudioSessionControl::InReadPcmData(mSessionType, buffer, bytes);
+        return BluetoothAudioSessionControl::InReadPcmData(mSessionType, startedPcmDataPath(),
+                                                           buffer, bytes);
     }
 
     bool getPresentationPosition(PresentationPosition& presentation_position) const {
@@ -131,6 +140,13 @@ class BluetoothSession {
 
   private:
     const SessionType mSessionType;
+    mutable std::mutex mStartedPcmDataPathMutex;
+    PcmDataPath mStartedPcmDataPath GUARDED_BY(mStartedPcmDataPathMutex);
+
+    PcmDataPath startedPcmDataPath() const EXCLUDES(mStartedPcmDataPathMutex) {
+        std::lock_guard guard(mStartedPcmDataPathMutex);
+        return mStartedPcmDataPath;
+    }
 };
 
 namespace {
@@ -303,6 +319,7 @@ void BluetoothAudioPortAidl::controlResultHandler(uint16_t cookie,
         case BluetoothStreamState::STARTING:
             if (status == BluetoothAudioStatus::SUCCESS) {
                 mState = BluetoothStreamState::STARTED;
+                mSession->recordStartedPcmDataPath();
                 severity = ::android::base::INFO;
             } else {
                 // Set to standby since the stack may be busy switching between outputs

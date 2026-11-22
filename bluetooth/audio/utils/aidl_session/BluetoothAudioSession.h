@@ -51,6 +51,16 @@ using MQDataMode = SynchronizedReadWrite;
 using DataMQ = AidlMessageQueue<MQDataType, MQDataMode>;
 using DataMQDesc = ::aidl::android::hardware::common::fmq::MQDescriptor<MQDataType, MQDataMode>;
 
+class PcmDataPath {
+  public:
+    PcmDataPath() = default;
+
+  private:
+    friend class BluetoothAudioSession;
+    explicit PcmDataPath(std::shared_ptr<DataMQ> queue) : queue_(std::move(queue)) {}
+    std::shared_ptr<DataMQ> queue_;
+};
+
 static constexpr uint16_t kObserversCookieSize = 0x0010;  // 0x0000 ~ 0x000f
 static constexpr uint16_t kObserversCookieUndefined =
         (static_cast<uint16_t>(SessionType::UNKNOWN) << 8 & 0xff00);
@@ -191,10 +201,11 @@ class BluetoothAudioSession {
 
     void UpdateSinkLatency(int64_t latency_ms);
 
+    PcmDataPath GetPcmDataPath();
     // The control function writes stream to FMQ
-    size_t OutWritePcmData(const void* buffer, size_t bytes);
+    size_t OutWritePcmData(const PcmDataPath& data_path, const void* buffer, size_t bytes);
     // The control function read stream from FMQ
-    size_t InReadPcmData(void* buffer, size_t bytes);
+    size_t InReadPcmData(const PcmDataPath& data_path, void* buffer, size_t bytes);
 
     // Return if IBluetoothAudioProviderFactory implementation existed
     static bool IsAidlAvailable();
@@ -207,7 +218,7 @@ class BluetoothAudioSession {
     // audio control path to use for both software and offloading
     std::shared_ptr<IBluetoothAudioPort> stack_iface_;
     // audio data path (FMQ) for software encoding
-    std::unique_ptr<DataMQ> data_mq_;
+    std::shared_ptr<DataMQ> data_mq_;
     // audio data configuration for both software and offloading
     std::unique_ptr<AudioConfiguration> audio_config_;
     std::vector<LatencyMode> latency_modes_;
@@ -217,6 +228,7 @@ class BluetoothAudioSession {
     std::unordered_map<uint16_t, std::shared_ptr<struct PortStatusCallbacks>> observers_;
 
     bool UpdateDataPath(const DataMQDesc* mq_desc);
+    bool IsPcmDataPathCurrent(const PcmDataPath& data_path);
     bool UpdateAudioConfig(const AudioConfiguration& audio_config);
     // invoking the registered session_changed_cb_
     void ReportSessionStatus();

@@ -25,6 +25,10 @@
 #include <mutex>
 #include <unordered_map>
 
+namespace aidl::android::hardware::bluetooth::audio {
+class PcmDataPath;
+}
+
 namespace android {
 namespace bluetooth {
 namespace audio {
@@ -44,6 +48,20 @@ using ::android::hardware::bluetooth::audio::V2_0::SessionType;
 using BluetoothAudioStatus = ::android::hardware::bluetooth::audio::V2_0::Status;
 
 using DataMQ = MessageQueue<uint8_t, kSynchronizedReadWrite>;
+
+class PcmDataPath {
+  public:
+    PcmDataPath() = default;
+
+  private:
+    friend class BluetoothAudioSession;
+    using AidlPcmDataPath = ::aidl::android::hardware::bluetooth::audio::PcmDataPath;
+    explicit PcmDataPath(std::shared_ptr<DataMQ> queue) : queue_(std::move(queue)) {}
+    explicit PcmDataPath(std::shared_ptr<const AidlPcmDataPath> aidl_data_path)
+        : aidl_data_path_(std::move(aidl_data_path)) {}
+    std::shared_ptr<DataMQ> queue_;
+    std::shared_ptr<const AidlPcmDataPath> aidl_data_path_;
+};
 
 static constexpr uint16_t kObserversCookieSize = 0x0010;  // 0x0000 ~ 0x000f
 constexpr uint16_t kObserversCookieUndefined =
@@ -88,7 +106,7 @@ class BluetoothAudioSession {
     // audio control path to use for both software and offloading
     sp<IBluetoothAudioPort> stack_iface_;
     // audio data path (FMQ) for software encoding
-    std::unique_ptr<DataMQ> mDataMQ;
+    std::shared_ptr<DataMQ> mDataMQ;
     // audio data configuration for both software and offloading
     AudioConfiguration audio_config_;
 
@@ -99,6 +117,7 @@ class BluetoothAudioSession {
     std::unordered_map<uint16_t, std::shared_ptr<struct PortStatusCallbacks>> observers_;
 
     bool UpdateDataPath(const DataMQ::Descriptor* dataMQ);
+    bool IsPcmDataPathCurrent(const PcmDataPath& data_path);
     bool UpdateAudioConfig(const AudioConfiguration& audio_config);
     // invoking the registered session_changed_cb_
     void ReportSessionStatus();
@@ -149,10 +168,11 @@ class BluetoothAudioSession {
                                  timespec* data_position);
     void UpdateTracksMetadata(const struct source_metadata* source_metadata);
 
+    PcmDataPath GetPcmDataPath();
     // The control function writes stream to FMQ
-    size_t OutWritePcmData(const void* buffer, size_t bytes);
+    size_t OutWritePcmData(const PcmDataPath& data_path, const void* buffer, size_t bytes);
     // The control function read stream from FMQ
-    size_t InReadPcmData(void* buffer, size_t bytes);
+    size_t InReadPcmData(const PcmDataPath& data_path, void* buffer, size_t bytes);
 
     static constexpr PcmParameters kInvalidPcmParameters = {
             .sampleRate = SampleRate::RATE_UNKNOWN,

@@ -21,6 +21,8 @@
 #include <android-base/logging.h>
 #include <android-base/stringprintf.h>
 
+#include <cstring>
+
 #include "../aidl_session/HidlToAidlMiddleware_2_0.h"
 
 namespace android {
@@ -166,6 +168,10 @@ bool BluetoothAudioSession::UpdateDataPath(const DataMQ::Descriptor* dataMQ) {
     }
     mDataMQ = std::move(tempDataMQ);
     return true;
+}
+
+bool BluetoothAudioSession::IsPcmDataPathCurrent(const PcmDataPath& data_path) {
+    return IsSessionReady() && data_path.queue_ == mDataMQ;
 }
 
 bool BluetoothAudioSession::UpdateAudioConfig(const AudioConfiguration& audio_config) {
@@ -367,24 +373,33 @@ void BluetoothAudioSession::UpdateTracksMetadata(const struct source_metadata* s
     }
 }
 
-// The control function writes stream to FMQ
-size_t BluetoothAudioSession::OutWritePcmData(const void* buffer, size_t bytes) {
+PcmDataPath BluetoothAudioSession::GetPcmDataPath() {
     if (HidlToAidlMiddleware_2_0::IsAidlAvailable())
-        return HidlToAidlMiddleware_2_0::OutWritePcmData(session_type_, buffer, bytes);
+        return PcmDataPath(HidlToAidlMiddleware_2_0::GetPcmDataPath(session_type_));
+    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    return PcmDataPath(mDataMQ);
+}
+
+// The control function writes stream to FMQ
+size_t BluetoothAudioSession::OutWritePcmData(const PcmDataPath& data_path, const void* buffer,
+                                              size_t bytes) {
+    if (HidlToAidlMiddleware_2_0::IsAidlAvailable())
+        return HidlToAidlMiddleware_2_0::OutWritePcmData(session_type_, data_path.aidl_data_path_,
+                                                         buffer, bytes);
     if (buffer == nullptr || !bytes) return 0;
     size_t totalWritten = 0;
     int ms_timeout = kFmqSendTimeoutMs;
     do {
         std::unique_lock<std::recursive_mutex> lock(mutex_);
-        if (!IsSessionReady()) break;
-        size_t availableToWrite = mDataMQ->availableToWrite();
+        if (!IsPcmDataPathCurrent(data_path)) return bytes;
+        size_t availableToWrite = data_path.queue_->availableToWrite();
         if (availableToWrite) {
             if (availableToWrite > (bytes - totalWritten)) {
                 availableToWrite = bytes - totalWritten;
             }
 
-            if (!mDataMQ->write(static_cast<const uint8_t*>(buffer) + totalWritten,
-                                availableToWrite)) {
+            if (!data_path.queue_->write(static_cast<const uint8_t*>(buffer) + totalWritten,
+                                         availableToWrite)) {
                 ALOGE("FMQ datapath writing %zu/%zu failed", totalWritten, bytes);
                 return totalWritten;
             }
@@ -403,21 +418,27 @@ size_t BluetoothAudioSession::OutWritePcmData(const void* buffer, size_t bytes) 
 }
 
 // The control function reads stream from FMQ
-size_t BluetoothAudioSession::InReadPcmData(void* buffer, size_t bytes) {
+size_t BluetoothAudioSession::InReadPcmData(const PcmDataPath& data_path, void* buffer,
+                                            size_t bytes) {
     if (HidlToAidlMiddleware_2_0::IsAidlAvailable())
-        return HidlToAidlMiddleware_2_0::InReadPcmData(session_type_, buffer, bytes);
+        return HidlToAidlMiddleware_2_0::InReadPcmData(session_type_, data_path.aidl_data_path_,
+                                                       buffer, bytes);
     if (buffer == nullptr || !bytes) return 0;
     size_t totalRead = 0;
     int ms_timeout = kFmqReceiveTimeoutMs;
     do {
         std::unique_lock<std::recursive_mutex> lock(mutex_);
-        if (!IsSessionReady()) break;
-        size_t availableToRead = mDataMQ->availableToRead();
+        if (!IsPcmDataPathCurrent(data_path)) {
+            std::memset(static_cast<uint8_t*>(buffer) + totalRead, 0, bytes - totalRead);
+            return bytes;
+        }
+        size_t availableToRead = data_path.queue_->availableToRead();
         if (availableToRead) {
             if (availableToRead > (bytes - totalRead)) {
                 availableToRead = bytes - totalRead;
             }
-            if (!mDataMQ->read(static_cast<uint8_t*>(buffer) + totalRead, availableToRead)) {
+            if (!data_path.queue_->read(static_cast<uint8_t*>(buffer) + totalRead,
+                                        availableToRead)) {
                 ALOGE("FMQ datapath reading %zu/%zu failed", totalRead, bytes);
                 return totalRead;
             }

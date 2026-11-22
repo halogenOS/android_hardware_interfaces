@@ -190,15 +190,24 @@ class BluetoothAudioSessionControl {
         }
     }
 
-    /***
-     * The control API writes stream to FMQ
-     ***/
-    static size_t OutWritePcmData(const SessionType& session_type, const void* buffer,
-                                  size_t bytes) {
+    static PcmDataPath GetPcmDataPath(const SessionType& session_type) {
         std::shared_ptr<BluetoothAudioSession> session_ptr =
                 BluetoothAudioSessionInstance::GetSessionInstance(session_type);
         if (session_ptr != nullptr) {
-            return session_ptr->OutWritePcmData(buffer, bytes);
+            return session_ptr->GetPcmDataPath();
+        }
+        return PcmDataPath();
+    }
+
+    /***
+     * The control API writes stream to FMQ
+     ***/
+    static size_t OutWritePcmData(const SessionType& session_type, const PcmDataPath& data_path,
+                                  const void* buffer, size_t bytes) {
+        std::shared_ptr<BluetoothAudioSession> session_ptr =
+                BluetoothAudioSessionInstance::GetSessionInstance(session_type);
+        if (session_ptr != nullptr) {
+            return session_ptr->OutWritePcmData(data_path, buffer, bytes);
         }
         return 0;
     }
@@ -206,11 +215,12 @@ class BluetoothAudioSessionControl {
     /***
      * The control API reads stream from FMQ
      ***/
-    static size_t InReadPcmData(const SessionType& session_type, void* buffer, size_t bytes) {
+    static size_t InReadPcmData(const SessionType& session_type, const PcmDataPath& data_path,
+                                void* buffer, size_t bytes) {
         std::shared_ptr<BluetoothAudioSession> session_ptr =
                 BluetoothAudioSessionInstance::GetSessionInstance(session_type);
         if (session_ptr != nullptr) {
-            return session_ptr->InReadPcmData(buffer, bytes);
+            return session_ptr->InReadPcmData(data_path, buffer, bytes);
         }
         return 0;
     }

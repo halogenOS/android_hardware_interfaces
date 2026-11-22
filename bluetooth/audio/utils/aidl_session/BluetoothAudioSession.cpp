@@ -17,6 +17,7 @@
 #include <sys/types.h>
 
 #include <cstdint>
+#include <cstring>
 #include <optional>
 
 #include "aidl/android/hardware/bluetooth/audio/ChannelMode.h"
@@ -617,6 +618,10 @@ bool BluetoothAudioSession::UpdateDataPath(const DataMQDesc* mq_desc) {
     return true;
 }
 
+bool BluetoothAudioSession::IsPcmDataPathCurrent(const PcmDataPath& data_path) {
+    return IsSessionReadyInternal() && data_path.queue_ == data_mq_;
+}
+
 bool BluetoothAudioSession::UpdateAudioConfig(const AudioConfiguration& audio_config) {
     bool is_software_session =
             (session_type_ == SessionType::A2DP_SOFTWARE_ENCODING_DATAPATH ||
@@ -717,7 +722,13 @@ void BluetoothAudioSession::ReportSessionStatus() {
  *
  ***/
 
-size_t BluetoothAudioSession::OutWritePcmData(const void* buffer, size_t bytes) {
+PcmDataPath BluetoothAudioSession::GetPcmDataPath() {
+    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    return PcmDataPath(data_mq_);
+}
+
+size_t BluetoothAudioSession::OutWritePcmData(const PcmDataPath& data_path, const void* buffer,
+                                              size_t bytes) {
     if (buffer == nullptr || bytes <= 0) {
         return 0;
     }
@@ -749,17 +760,17 @@ size_t BluetoothAudioSession::OutWritePcmData(const void* buffer, size_t bytes) 
                               : kWritePollMs;
         do {
             std::unique_lock<std::recursive_mutex> lock(mutex_);
-            if (!IsSessionReadyInternal()) {
-                break;
+            if (!IsPcmDataPathCurrent(data_path)) {
+                return bytes;
             }
-            size_t num_bytes_to_write = data_mq_->availableToWrite();
+            size_t num_bytes_to_write = data_path.queue_->availableToWrite();
             if (num_bytes_to_write) {
                 if (num_bytes_to_write > (bytes - total_written)) {
                     num_bytes_to_write = bytes - total_written;
                 }
 
-                if (!data_mq_->write(static_cast<const MQDataType*>(buffer) + total_written,
-                                     num_bytes_to_write)) {
+                if (!data_path.queue_->write(static_cast<const MQDataType*>(buffer) + total_written,
+                                             num_bytes_to_write)) {
                     LOG(ERROR) << "FMQ datapath writing " << total_written << "/" << bytes
                                << " failed";
                     return total_written;
@@ -779,7 +790,8 @@ size_t BluetoothAudioSession::OutWritePcmData(const void* buffer, size_t bytes) 
     }
 }
 
-size_t BluetoothAudioSession::InReadPcmData(void* buffer, size_t bytes) {
+size_t BluetoothAudioSession::InReadPcmData(const PcmDataPath& data_path, void* buffer,
+                                            size_t bytes) {
     if (buffer == nullptr || bytes <= 0) {
         return 0;
     }
@@ -789,15 +801,17 @@ size_t BluetoothAudioSession::InReadPcmData(void* buffer, size_t bytes) {
                                                                                : kReadPollMs;
     do {
         std::unique_lock<std::recursive_mutex> lock(mutex_);
-        if (!IsSessionReadyInternal()) {
-            break;
+        if (!IsPcmDataPathCurrent(data_path)) {
+            std::memset(static_cast<MQDataType*>(buffer) + total_read, 0, bytes - total_read);
+            return bytes;
         }
-        size_t num_bytes_to_read = data_mq_->availableToRead();
+        size_t num_bytes_to_read = data_path.queue_->availableToRead();
         if (num_bytes_to_read) {
             if (num_bytes_to_read > (bytes - total_read)) {
                 num_bytes_to_read = bytes - total_read;
             }
-            if (!data_mq_->read(static_cast<MQDataType*>(buffer) + total_read, num_bytes_to_read)) {
+            if (!data_path.queue_->read(static_cast<MQDataType*>(buffer) + total_read,
+                                        num_bytes_to_read)) {
                 LOG(ERROR) << "FMQ datapath reading " << total_read << "/" << bytes << " failed";
                 return total_read;
             }

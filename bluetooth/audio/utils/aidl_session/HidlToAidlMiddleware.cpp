@@ -155,6 +155,10 @@ inline SessionType from_session_type_2_0(const SessionType_2_0& session_type_hid
     return from_session_type_2_1(static_cast<SessionType_2_1>(session_type_hidl));
 }
 
+inline PcmDataPath from_hidl_pcm_data_path(const std::shared_ptr<const PcmDataPath>& data_path) {
+    return data_path ? *data_path : PcmDataPath();
+}
+
 inline HidlStatus to_hidl_status(const BluetoothAudioStatus& status) {
     switch (status) {
         case BluetoothAudioStatus::SUCCESS:
@@ -510,16 +514,24 @@ void HidlToAidlMiddleware_2_0::UpdateTracksMetadata(const SessionType_2_0& sessi
                                                               *source_metadata);
 }
 
-size_t HidlToAidlMiddleware_2_0::OutWritePcmData(const SessionType_2_0& session_type,
-                                                 const void* buffer, size_t bytes) {
-    return BluetoothAudioSessionControl::OutWritePcmData(from_session_type_2_0(session_type),
-                                                         buffer, bytes);
+std::shared_ptr<const PcmDataPath> HidlToAidlMiddleware_2_0::GetPcmDataPath(
+        const SessionType_2_0& session_type) {
+    return std::make_shared<const PcmDataPath>(
+            BluetoothAudioSessionControl::GetPcmDataPath(from_session_type_2_0(session_type)));
 }
 
-size_t HidlToAidlMiddleware_2_0::InReadPcmData(const SessionType_2_0& session_type, void* buffer,
-                                               size_t bytes) {
-    return BluetoothAudioSessionControl::InReadPcmData(from_session_type_2_0(session_type), buffer,
-                                                       bytes);
+size_t HidlToAidlMiddleware_2_0::OutWritePcmData(
+        const SessionType_2_0& session_type, const std::shared_ptr<const PcmDataPath>& data_path,
+        const void* buffer, size_t bytes) {
+    return BluetoothAudioSessionControl::OutWritePcmData(
+            from_session_type_2_0(session_type), from_hidl_pcm_data_path(data_path), buffer, bytes);
+}
+
+size_t HidlToAidlMiddleware_2_0::InReadPcmData(const SessionType_2_0& session_type,
+                                               const std::shared_ptr<const PcmDataPath>& data_path,
+                                               void* buffer, size_t bytes) {
+    return BluetoothAudioSessionControl::InReadPcmData(
+            from_session_type_2_0(session_type), from_hidl_pcm_data_path(data_path), buffer, bytes);
 }
 
 bool HidlToAidlMiddleware_2_0::IsAidlAvailable() {

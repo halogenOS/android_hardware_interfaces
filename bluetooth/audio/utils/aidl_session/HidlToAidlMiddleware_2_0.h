@@ -54,10 +54,15 @@ class HidlToAidlMiddleware_2_0 {
     static void UpdateTracksMetadata(const SessionType_2_0& session_type,
                                      const struct source_metadata* source_metadata);
 
-    static size_t OutWritePcmData(const SessionType_2_0& session_type, const void* buffer,
-                                  size_t bytes);
+    static std::shared_ptr<const PcmDataPath> GetPcmDataPath(const SessionType_2_0& session_type);
 
-    static size_t InReadPcmData(const SessionType_2_0& session_type, void* buffer, size_t bytes);
+    static size_t OutWritePcmData(const SessionType_2_0& session_type,
+                                  const std::shared_ptr<const PcmDataPath>& data_path,
+                                  const void* buffer, size_t bytes);
+
+    static size_t InReadPcmData(const SessionType_2_0& session_type,
+                                const std::shared_ptr<const PcmDataPath>& data_path, void* buffer,
+                                size_t bytes);
 };
 
 }  // namespace audio
